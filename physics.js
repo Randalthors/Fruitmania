@@ -1,26 +1,21 @@
 'use strict';
 const W=532,H=570,DT=1/120,FALL_LIMIT=2.45;
+const OPENING_TIERS=[1,1,1,2,2,3,3,4,4,5];
 // Fixed time steps, circular rigid bodies and iterative friction impulses.
 // Keep visual wobble separate from the collider so bouncing can't cause a second hit.
 class Jar {
  constructor(event=()=>{},random=Math.random){
-  this.rand=random; this.event=event;this.items=[];this.id=0;this.clock=0;this.points=0;this.bag=[];
-  this.current=2;this.next=4;this.cooldown=0;this.over=0;this.chain=0;this.last=-2;this.won=0;this.ended=false;
-  this.rest=0;this.sleep=false;this.contacts=[];
+  this.rand=random;this.event=event;this.items=[];this.id=0;this.clock=0;this.points=0;
+  // The saved bag is consumed from the end. Only refill randomly once the opening runs out.
+  this.bag=OPENING_TIERS.map(tier=>tier-1).reverse();
+  this.current=this.drawNext();this.next=this.drawNext();
+  this.cooldown=0;this.over=0;this.chain=0;this.last=-2;this.won=0;this.ended=false;
+  this.rest=0;this.sleep=true;this.contacts=[];
  }
  add(i,x,y,angle=0){
   let r=radii[i],im=1/((r/40)**1.6);
   let b={id:++this.id,i,r,x,y,a:angle,vx:0,vy:0,spin:0,im,age:0,young:0,bump:0,thump:0,joy:0,entered:false};
   this.items.push(b);this.sleep=false;this.rest=0;return b
- }
- start(){
-  for(let [i,x,y,a] of [[7,83,82,-.2],[2,190,33,.1],[3,265,41,-.13],[5,369,60,-.12],[4,480,50,.18],
-    [1,26,183,-.2],[0,165,135,-.15],[6,426,220,.27],[4,241,152,-.22],[2,134,229,.1],[1,315,177,.23]]){
-    this.add(i,x,H-y,a)
-  }
-  for(let n=0;n<240;n++)this.step();
-  this.items.forEach(b=>{b.a=b.i===6?-.15:clamp(b.a,-.41,.41);b.joy=0;b.bump=0});
-  this.clock=0;this.last=-2;this.chain=0;this.cooldown=0
  }
  drawNext(){
    if(!this.bag.length){

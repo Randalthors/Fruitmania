@@ -300,6 +300,7 @@ function recover(){
   if(![d.id,d.clock,d.last,d.chain,d.cooldown,d.over,d.target].every(Number.isFinite))return false;
   jar=new Jar(effects);
   for(let prop of ['items','id','clock','last','chain','cooldown','over','current','next','bag'])jar[prop]=d[prop];
+  jar.sleep=false;
   jar.points=safeScore(d.points);jar.won=safeScore(d.won);best=max(best,jar.points);
   previousBest=safeScore(d.previousBest);target=clamp(d.target,0,W);intro=false;checkpointTime=jar.clock;
   $('announce').textContent='Round restored. '+jar.points+' points. Holding '+names[jar.current];
@@ -308,8 +309,8 @@ function recover(){
 }
 function fresh(){
  previousBest=best;particles=[];absorbs=[];labels=[];prizes=[];intro=true;target=W/2;
- jar=new Jar(effects);jar.start();
- $('announce').textContent='Drop a strawberry. An orange comes next.'
+ jar=new Jar(effects);
+ $('announce').textContent='Empty jar. Holding '+names[jar.current]+'. Next '+names[jar.next]+'.'
 }
 function audioToggle(key){
  let jazz=key==='music',field=jazz?'onMusic':'onSfx';
