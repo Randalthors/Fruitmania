@@ -315,9 +315,10 @@ function fresh(){
 function audioToggle(key){
  let jazz=key==='music',field=jazz?'onMusic':'onSfx';
  sound[field]=!sound[field];sound.start();pref(jazz?'jazz':'fx',Number(sound[field]));
- buttons();sound.levels();if(!jazz&&sound.onSfx)sound.cue('click')
+ buttons();if(!jazz&&sound.onSfx)sound.cue('click')
 }
 function buttons(){
+ $('restoreSound').hidden=mode!=='pause'||!(sound.onSfx||sound.onMusic);
  for(let [key,on,txt] of [['music',sound.onMusic,'music (M)'],['sfx',sound.onSfx,'effects (S)']]){
   $(key).setAttribute('aria-pressed',String(on));$(key).classList.toggle('off',!on);
   $(key).title=(on?'Mute ':'Unmute ')+txt
@@ -328,7 +329,7 @@ function panel(next){
  if(next==='fresh'){clearRound();fresh();checkpointTime=0;next='play';window.dispatchEvent(new Event('fruitmania-new-round'))}
  else if(next==='end')clearRound();
  else if(next!=='play')saveRound();
- mode=next;sound.paused=mode!=='play';sound.levels();
+ mode=next;sound.paused=mode!=='play';sound.levels();buttons();
  $('shade').hidden=mode==='play';$('game').inert=mode!=='play';
  if(mode==='play'){game.focus({preventScroll:true});draw();return}
  const configs={
@@ -341,7 +342,8 @@ function panel(next){
  $('heading').textContent=title;$('copy').innerHTML=copy;
  $('primary').textContent=primary;$('secondary').hidden=!alt;$('secondary').textContent=secondary||'';
  $('primary').onclick=()=>{sound.start();sound.cue('click');panel(act)};
- $('secondary').onclick=()=>{sound.cue('click');panel(alt)};
+ $('secondary').onclick=()=>{sound.start();sound.cue('click');panel(alt)};
+ $('restoreSound').onclick=()=>{sound.reset();panel('play')};
  const c=$('portrait').getContext('2d');c.clearRect(0,0,690,198);
  if(next==='help'){
   fruit(c,2,149,112,56,-.1);fruit(c,2,316,112,56,.1);
@@ -357,8 +359,13 @@ function aim(e){target=clamp((e.clientX-game.getBoundingClientRect().left-ox)/zo
 function drop(){sound.start();if(jar.drop(target)){intro=false;saveRound();$('announce').textContent='Holding '+names[jar.current]+'. Next '+names[jar.next]}}
 game.addEventListener('pointerdown',e=>{
  if(mode!=='play'||!e.isPrimary||e.button!==0)return;
- sound.start();game.focus({preventScroll:true});held=e.pointerId;try{game.setPointerCapture(held)}catch{}aim(e)
+ if(e.pointerType==='mouse')sound.start();
+ game.focus({preventScroll:true});held=e.pointerId;try{game.setPointerCapture(held)}catch{}aim(e)
 });
+// Safari may authorize sound only on touchend or click. Never drop twice.
+for(const event of ['touchend','click'])game.addEventListener(event,()=>{
+ if(mode==='play')sound.start()
+},{passive:true});
 game.addEventListener('pointermove',e=>{
  if(mode==='play'&&(held===e.pointerId||e.pointerType==='mouse'&&held===null))aim(e)
 });
@@ -377,7 +384,8 @@ addEventListener('keydown',e=>{
  let k=e.code;
  if(mode!=='play'&&k==='Tab'){
   e.preventDefault();
-  (!$('secondary').hidden&&document.activeElement===$('primary')?$('secondary'):$('primary')).focus();return
+  const options=[$('primary'),$('secondary'),$('restoreSound')].filter(el=>!el.hidden);
+  options[(options.indexOf(document.activeElement)+(e.shiftKey?-1:1)+options.length)%options.length].focus();return
  }
  if(k==='Escape'||k==='KeyP'){
   e.preventDefault();if(!e.repeat&&mode!=='end'){sound.start();panel(mode==='play'?'pause':'play')}return
@@ -392,13 +400,15 @@ addEventListener('keydown',e=>{
 });
 addEventListener('keyup',e=>keys.delete(e.code));
 addEventListener('blur',()=>{keys.clear();held=null});
-document.addEventListener('visibilitychange',()=>{
- if(document.hidden&&mode==='play'&&!intro)panel('pause');
- if(sound.ctx){if(document.hidden)sound.ctx.suspend().catch(()=>{});else sound.ctx.resume().catch(()=>{})}
-});
+function background(){
+ if(mode==='play'&&!intro)panel('pause');
+ sound.visibility(true)
+}
+document.addEventListener('visibilitychange',()=>document.hidden?background():sound.visibility(false));
+addEventListener('pageshow',()=>{if(!document.hidden)sound.visibility(false)});
 addEventListener('storage',e=>{if(e.key==='fruitmania.1.best')best=max(best,safeScore(e.newValue))});
 if(!recover())fresh();buttons();resize();if(!intro)panel('pause');addEventListener('resize',resize);
-addEventListener('pagehide',saveRound);
+addEventListener('pagehide',()=>{saveRound();background()});
 if((navigator.standalone||matchMedia('(display-mode: standalone)').matches)&&navigator.storage?.persist)navigator.storage.persist().catch(()=>{});
 if(window.ResizeObserver)new ResizeObserver(()=>{if(vw!==game.clientWidth||vh!==game.clientHeight)resize()}).observe(game);
 let lastTime=0,accumulator=0;

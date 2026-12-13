@@ -1,6 +1,6 @@
 'use strict';
 // Change RELEASE whenever any file changes. A failed download never replaces a working game.
-const RELEASE='67e22095635d7d67';
+const RELEASE='217c22f6a3e24115';
 const base=self.registration.scope;
 const prefix='fruitmania@'+base+'#',cacheName=prefix+RELEASE;
 const shell=['index.html','game.js','physics.js','art.js','grove.js','music.js','manifest.json','icon-180.png','icon-192.png','icon-512.png'];

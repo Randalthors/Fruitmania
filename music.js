@@ -1,9 +1,8 @@
 'use strict';
 // "Peach Tea" — original 32-bar head. Bass, electric piano, brushed kit and bell melody.
-class Sound {
+class PeachTea {
  constructor(){
-  this.onMusic=readPref('jazz','1')!=='0';this.onSfx=readPref('fx','1')!=='0';
-  this.paused=false;this.beat=60/78;this.eighth=0;this.lastTap=-1;this.samples={};
+  this.rate=24000;this.beat=60/78;this.samples={};this.bar=0;
   // Root, voicing, bass pickup, melody in swung eighths. Voicings omit most roots.
   this.chords=[
    [38,[53,57,60,64],45,'.. 69 .. 72 76 .. 74 72'], // Dm9
@@ -40,27 +39,9 @@ class Sound {
    [43,[53,59,64,69],37,'.. .. 59 62 64 .. .. ..']
   ].map(([r,ch,b,m])=>[r,ch,b,m.split(' ').map(Number)])
  }
- start(){
-  if(this.ctx){if(this.ctx.state==='suspended'||this.ctx.state==='interrupted')this.ctx.resume().catch(()=>{});return}
-  try{
-   let A=window.AudioContext||window.webkitAudioContext;if(!A)return;
-   const c=this.ctx=new A(),mix=c.createDynamicsCompressor();mix.threshold.value=-12;mix.ratio.value=4;mix.connect(c.destination);
-   this.bgm=c.createGain();this.bgm.gain.value=this.onMusic&&!this.paused?.48:0;this.bgm.connect(mix);
-   this.fx=c.createGain();this.fx.gain.value=this.onSfx?.58:0;this.fx.connect(mix);
-   let echo=c.createDelay(1),wet=c.createGain(),tone=c.createBiquadFilter();
-   echo.delayTime.value=.26;wet.gain.value=.13;tone.frequency.value=1700;
-   this.piano=c.createGain();this.piano.connect(this.bgm);this.piano.connect(echo);echo.connect(tone);tone.connect(wet);wet.connect(this.bgm);wet.connect(echo);
-   this.when=c.currentTime+.04;this.timer=setInterval(()=>this.schedule(),45);this.schedule()
-  }catch(e){this.ctx=null}
- }
- levels(){
-  if(!this.ctx)return;
-  this.bgm.gain.setTargetAtTime(this.onMusic&&!this.paused?.48:0,this.ctx.currentTime,.05);
-  this.fx.gain.setTargetAtTime(this.onSfx?.58:0,this.ctx.currentTime,.012)
- }
  sample(type,n=0){
   let k=type+n;if(this.samples[k])return this.samples[k];
-  const rate=24000,dur={bass:1.62,key:3.6,brush:.4,tick:.21,kick:.38}[type],buf=this.ctx.createBuffer(1,Math.floor(rate*dur),rate),a=buf.getChannelData(0),freq=440*2**((n-69)/12);
+  const rate=this.rate,dur={bass:1.4,key:1.2,brush:.4,tick:.21,kick:.38}[type],a=new Float32Array(Math.floor(rate*dur)),freq=440*2**((n-69)/12);
   let noise=0,prev=0;
   for(let j=0;j<a.length;j++){
    let t=j/rate,ph=TAU*freq*t,dec=Math.exp(-t*3);
@@ -77,19 +58,27 @@ class Sound {
     a[j]=(v-prev)*Math.exp(-t*(type==='brush'?12:33))*min(1,t/(type==='brush'?.032:.002))
    }
   }
-  return this.samples[k]=buf
+  return this.samples[k]=a
  }
  play(type,n,at,vol,len){
-  let c=this.ctx,o=c.createBufferSource(),g=c.createGain();o.buffer=this.sample(type,n);g.gain.value=vol;
-  g.gain.setValueAtTime(vol,at+len);g.gain.linearRampToValueAtTime(0,at+len+.13);
-  o.connect(g);g.connect(type==='key'?this.piano:this.bgm);o.start(at);o.stop(at+len+.15)
+  const a=this.sample(type,n),out=this.mix,rate=this.rate,start=Math.round(at*rate);
+  const end=min(a.length,Math.ceil((len+.13)*rate)),delay=Math.round(.26*rate);
+  let tone=0;
+  for(let i=0;i<end;i++){
+   const x=a[i]*vol*min(1,(len+.13-i/rate)/.13);
+   out[(start+i)%out.length]+=x;
+   if(type==='key'){
+    tone+=.36*(x-tone);
+    out[(start+i+delay)%out.length]+=.13*tone;
+    out[(start+i+2*delay)%out.length]+=.017*tone
+   }
+  }
  }
- schedule(){
-  const c=this.ctx;
-  if(!c||this.paused||!this.onMusic||c.state!=='running')return;
-  if(this.when<c.currentTime-.04)this.when=c.currentTime+.025;
-  while(this.when<c.currentTime+.22){
-   let j=this.eighth%8,bar=Math.floor(this.eighth/8)%32,[root,voicing,pickup,melody]=this.chords[bar],t=this.when,B=this.beat;
+ renderBar(){
+  const bar=this.bar++,[root,voicing,pickup,melody]=this.chords[bar],B=this.beat;
+  if(!this.mix)this.mix=new Float32Array(Math.round(this.rate*4*B*this.chords.length));
+  for(let j=0;j<8;j++){
+   const t=B*(bar*4+Math.floor(j/2)+(j%2?.59:0));
    if(j===0||j===4){
     this.play('bass',j===0?root:pickup,t,.255,B*(j===0?1.56:1.32));
     this.play('kick',0,t,.073,.24)
@@ -98,8 +87,156 @@ class Sound {
    if(j===2||j===6)this.play('brush',0,t+.022,.044,.31);
    if((bar%2?[0,5]:[0,3,6]).includes(j))voicing.forEach((n,i)=>this.play('key',n,t+.008*i,.088-(j>0?.018:0),B*(j==0?1.29:.67)));
    if(melody[j])this.play('key',melody[j],t+.024,.139,B*(melody[j+1]?.46:1.35));
-   this.when+=B*(j%2?.41:.59);this.eighth++
   }
+ }
+ // Keep one local, loopable recording. Render over multiple tasks while the jar is idle.
+ prepare(){
+  if(this.ready||this.preparing)return;
+  this.preparing=true;
+  const step=()=>{
+   if(this.ready)return;
+   this.renderBar();
+   if(this.bar<this.chords.length)setTimeout(step,0);else this.finish()
+  };
+  setTimeout(step,0)
+ }
+ finish(){
+  if(this.ready)return;
+  while(this.bar<this.chords.length)this.renderBar();
+  const bytes=this.mix.length*2,buf=new ArrayBuffer(44+bytes),header=new DataView(buf);
+  const str=(pos,s)=>{for(let i=0;i<s.length;i++)header.setUint8(pos+i,s.charCodeAt(i))};
+  str(0,'RIFF');str(8,'WAVEfmt ');str(36,'data');
+  for(const [offset,value] of [[4,36+bytes],[16,16],[24,this.rate],[28,this.rate*2],[40,bytes]])header.setUint32(offset,value,true);
+  for(const [offset,value] of [[20,1],[22,1],[32,2],[34,16]])header.setUint16(offset,value,true);
+  this.pcm=new Int16Array(buf,44);
+  for(let i=0;i<this.mix.length;i++)this.pcm[i]=Math.round(clamp(this.mix[i]*.68,-.95,.95)*32767);
+  this.mix=this.samples=null;
+  this.ready=true
+ }
+ url(){
+  this.finish();
+  if(!this.src)this.src=URL.createObjectURL(new Blob([this.pcm.buffer],{type:'audio/wav'}));
+  return this.src
+ }
+}
+
+class Sound {
+ constructor(){
+  this.onMusic=readPref('jazz','1')!=='0';this.onSfx=readPref('fx','1')!=='0';
+  this.paused=false;this.hidden=false;this.started=false;this.lastTap=-1;
+  this.song=new PeachTea();
+  if(this.onMusic)this.song.prepare()
+ }
+ get playing(){return this.started&&this.onMusic&&!this.hidden&&!this.paused}
+ session(type){
+  // WebKit otherwise treats Web Audio as ambient ringer audio on iPhone.
+  try{const session=navigator.audioSession;if(session&&session.type!==type)session.type=type}catch{}
+ }
+ connect(){
+  const A=window.AudioContext||window.webkitAudioContext;
+  if(!A)return;
+  // WebKit can leave the clock frozen after switching apps, even in 'running'.
+  if(this.ctx&&(this.ctx.state==='closed'||(this.clock===this.ctx.currentTime&&performance.now()-this.checked>750)))this.disconnect();
+  if(!this.ctx||this.ctx.state==='closed'){
+   const c=new A(),fx=c.createGain();
+   fx.connect(c.destination);fx.gain.value=this.onSfx?.58:0;
+   this.ctx=c;this.fx=fx;this.lastTap=-1;this.primed=false;this.clock=null
+  }
+  const c=this.ctx;
+  if(this.clock!==c.currentTime){this.clock=c.currentTime;this.checked=performance.now()}
+  if(!this.primed||c.state!=='running'){
+   // Both calls need to happen synchronously inside a tap, even on the first start.
+   c.resume().catch(()=>{});
+   const prime=c.createBufferSource();
+   prime.buffer=c.createBuffer(1,1,c.sampleRate);prime.connect(c.destination);prime.start();
+   this.primed=true
+  }
+ }
+ start(){
+  if(this.hidden||document.hidden)return;
+  this.started=true;
+  if(this.onMusic||this.onSfx){
+   this.session('playback');
+   if(this.onSfx||this.fallback)try{this.connect()}catch{}
+  }
+  this.levels()
+ }
+ // Use the media player for music, independent of the low-latency effects context.
+ music(){
+  if(this.fallback){this.playBuffer();return}
+  if(this.player&&!this.player.paused){
+   if(this.mediaClock!==this.player.currentTime){
+    this.mediaClock=this.player.currentTime;this.mediaCheck=performance.now()
+   }else if(performance.now()-this.mediaCheck>1500){
+    this.player.pause();this.mediaClock=null
+   }
+   if(!this.player.paused)return
+  }
+  try{
+   if(!this.player){
+    const audio=new Audio();
+    audio.loop=true;audio.preload='auto';audio.src=this.song.url();
+    this.player=audio
+   }
+   const audio=this.player;
+   this.mediaClock=audio.currentTime;this.mediaCheck=performance.now();
+   audio.play().catch(err=>{
+    if(!this.playing||audio!==this.player||!audio.paused||err.name==='AbortError')return;
+    // A non-tap gesture may be rejected. Retry with the next real tap.
+    if(err.name!=='NotAllowedError'||this.denied)this.playBuffer();
+    this.denied=true
+   })
+  }catch{this.playBuffer()}
+ }
+ playBuffer(){
+  if(!this.playing||this.loop)return;
+  this.fallback=true;
+  if(this.player){this.player.pause();this.player=null}
+  try{
+   this.connect();
+   const c=this.ctx;if(!c)return;
+   this.song.finish();
+   if(!this.buffer){
+    const pcm=this.song.pcm,b=c.createBuffer(1,pcm.length,this.song.rate),a=b.getChannelData(0);
+    for(let i=0;i<a.length;i++)a[i]=pcm[i]/32768;
+    this.buffer=b
+   }
+   const src=c.createBufferSource();src.buffer=this.buffer;src.loop=true;src.connect(c.destination);
+   this.offset=(this.offset||0)%this.buffer.duration;
+   src.start(0,this.offset);this.since=c.currentTime;this.loop=src
+  }catch{}
+ }
+ levels(){
+  if(this.ctx)this.fx.gain.setTargetAtTime(this.onSfx&&!this.hidden?.58:0,this.ctx.currentTime,.012);
+  if(this.playing)this.music();
+  else{
+   this.player?.pause();
+   if(this.loop){
+    this.offset+=this.ctx.currentTime-this.since;
+    this.loop.stop();this.loop.disconnect();this.loop=null
+   }
+  }
+  if(this.hidden||(!this.onMusic&&!this.onSfx)){
+   this.ctx?.suspend().catch(()=>{});
+   this.clock=null;
+   this.session('auto')
+  }
+ }
+ visibility(hidden){
+  this.hidden=hidden;
+  if(hidden)this.levels();
+  else if(this.started&&!this.paused)this.start()
+ }
+ disconnect(){
+  if(this.loop){this.loop.stop();this.loop.disconnect();this.loop=null}
+  this.ctx?.close().catch(()=>{});
+  this.ctx=null;this.primed=false;this.offset=0
+ }
+ reset(){
+  this.player?.pause();this.player=null;
+  this.disconnect();this.denied=false;this.fallback=false;
+  this.start();
+  this.chirp(523,659,.18,.12,.07);this.chirp(784,1047,.3,.11,.23)
  }
  chirp(f,to,len,level,delay=0,type='sine'){
   if(!this.onSfx||!this.ctx)return;
