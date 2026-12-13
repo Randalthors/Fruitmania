@@ -1,0 +1,31 @@
+{
+  "name": "Fruitmania",
+  "short_name": "Fruitmania",
+  "description": "Drop, roll and match fruit. Pop a watermelon to clear space!",
+  "start_url": "./",
+  "scope": "./",
+  "id": "./",
+  "display": "standalone",
+  "background_color": "#ffdfa0",
+  "theme_color": "#8edfd8",
+  "icons": [
+    {
+      "src": "icon-180.png",
+      "type": "image/png",
+      "sizes": "180x180",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-192.png",
+      "type": "image/png",
+      "sizes": "192x192",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "any"
+    }
+  ]
+}
